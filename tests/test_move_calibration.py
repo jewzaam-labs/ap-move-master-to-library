@@ -800,3 +800,28 @@ def test_copy_calibration_frames_quiet():
                     # Verify progress_iter was called with enabled=True
                     for call in mock_progress_iter.call_args_list:
                         assert call.kwargs.get("enabled") is True
+
+
+def test_build_destination_path_flat_filterless():
+    """Filterless master flat (filter "") builds a valid, distinct path."""
+    datum = {
+        "type": "MASTER FLAT",
+        "camera": "DWARFIII",
+        "optic": "REDCAT51",
+        "date": "2026-01-27",
+        "filter": "",
+        "gain": 100,
+        "offset": 10,
+    }
+    filterless = build_destination_path(
+        source_file="test.xisf", dest_dir="/dest", datum=datum
+    )
+    filtered = build_destination_path(
+        source_file="test.xisf", dest_dir="/dest", datum={**datum, "filter": "L"}
+    )
+
+    assert "DATE_2026-01-27" in filterless
+    assert "masterFlat" in filterless
+    assert "None" not in filterless
+    assert "FILTER_L" not in filterless
+    assert filterless != filtered
