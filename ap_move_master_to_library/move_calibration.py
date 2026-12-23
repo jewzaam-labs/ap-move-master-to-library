@@ -134,6 +134,23 @@ def _build_flat_path(datum: dict, dest_dir: str, filename: str) -> str:
     return os.path.join(*dest_path_parts)
 
 
+def _check_path_component(name: str, value, source_file: str) -> None:
+    """
+    Rejects header values that would escape their path position.
+
+    Raises:
+        ValueError: If value has a path separator, a drive, or is '.' or '..'
+    """
+    text = str(value)
+    seps = {"/", "\\", os.sep, os.altsep} - {None}
+    if (
+        any(sep in text for sep in seps)
+        or text in (".", "..")
+        or os.path.splitdrive(text)[0]
+    ):
+        raise ValueError(f"Unsafe '{name}' metadata value {text!r} in {source_file}")
+
+
 def build_destination_path(
     source_file: str, dest_dir: str, datum: dict, debug: bool = False
 ) -> str:
@@ -173,6 +190,16 @@ def build_destination_path(
         if prop not in datum or datum[prop] is None:
             raise ValueError(f"Missing required '{prop}' metadata for {source_file}")
 
+    # Header values become path parts: reject anything that could leave dest_dir
+    for prop in [
+        config.NORMALIZED_HEADER_CAMERA,
+        config.NORMALIZED_HEADER_OPTIC,
+        config.NORMALIZED_HEADER_DATE,
+        *config.FILENAME_PROPERTIES[frame_type],
+    ]:
+        if datum.get(prop) is not None:
+            _check_path_component(prop, datum[prop], source_file)
+
     # Build filename
     filename = _build_filename(datum, file_extension)
 
@@ -184,7 +211,11 @@ def build_destination_path(
     elif frame_type == config.TYPE_MASTER_FLAT:
         dest_path = _build_flat_path(datum, dest_dir, filename)
 
-    return os.path.normpath(dest_path)
+    dest_path = os.path.normpath(dest_path)
+    root = os.path.abspath(dest_dir)
+    if os.path.commonpath([root, os.path.abspath(dest_path)]) != root:
+        raise ValueError(f"Destination for {source_file} is outside {dest_dir}")
+    return dest_path
 
 
 def _check_for_collisions(copy_list: list) -> list:
