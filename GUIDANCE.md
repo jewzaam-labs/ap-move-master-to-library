@@ -1,4 +1,4 @@
-# ap-move-calibration
+# ap-move-master-to-library
 
 A tool for copying and organizing master calibration frames (BIAS, DARK, FLAT) from a source directory to a destination library, organizing them based on FITS/XISF header metadata.
 
@@ -11,7 +11,7 @@ Unlike the original `copycalibration.py` which required separate source/destinat
 ## Usage
 
 ```powershell
-python -m ap_move_calibration.move_calibration <source_dir> <dest_dir> [--debug] [--dryrun] [--no-overwrite] [--help]
+python -m ap_move_master_to_library <source_dir> <dest_dir> [--debug] [--dryrun] [--no-overwrite] [--help]
 ```
 
 Options:
@@ -35,7 +35,7 @@ This installs the package in editable mode along with all dependencies (includin
 ### From Git Repository (One-liner)
 
 ```powershell
-pip install git+https://github.com/jewzaam/ap-move-calibration.git
+pip install git+https://github.com/jewzaam/ap-move-master-to-library.git
 ```
 
 This installs the package directly from the GitHub repository without requiring a local checkout.
@@ -123,7 +123,7 @@ All header normalization is handled by `ap-common.normalization` to ensure consi
 - Complex argument list
 - Example: `--src_bias_dir=X --dest_bias_dir=Y --src_dark_dir=X --dest_dark_dir=Y --src_flat_dir=X --dest_flat_dir=Y`
 
-**New `ap-move-calibration`**:
+**New `ap-move-master-to-library`**:
 - Single source directory, single destination directory
 - Focused responsibility: organize calibration library only
 - Simple argument list
@@ -137,7 +137,7 @@ The original script's functionality for copying calibration frames to light fram
 This tool is intended to be the first step in a multi-stage calibration workflow:
 
 1. **Generate Masters** - Use WBPP or similar to create master calibration frames
-2. **Organize Library** - Use `ap-move-calibration` to copy masters to organized library (this tool)
+2. **Organize Library** - Use `ap-move-master-to-library` to copy masters to organized library (this tool)
 3. **Copy to Lights** - Use a separate tool to copy appropriate calibration frames to light frame directories based on metadata matching
 
 By separating library organization from light frame matching, each tool has a focused responsibility and can be used independently.
@@ -146,19 +146,19 @@ By separating library organization from light frame matching, each tool has a fo
 
 ```powershell
 # Copy all master calibration frames from WBPP output to organized library
-python -m ap_move_calibration.move_calibration `
+python -m ap_move_master_to_library `
     "D:\WBPP\_calibration\master" `
     "D:\Dropbox\Astrophotography\Data\_Calibration_Library" `
     --debug
 
 # Dry run to preview what would be copied
-python -m ap_move_calibration.move_calibration `
+python -m ap_move_master_to_library `
     "D:\WBPP\_calibration\master" `
     "D:\Dropbox\Astrophotography\Data\_Calibration_Library" `
     --dryrun
 
 # Fail if destination files already exist (check for collisions)
-python -m ap_move_calibration.move_calibration `
+python -m ap_move_master_to_library `
     "D:\WBPP\_calibration\master" `
     "D:\Dropbox\Astrophotography\Data\_Calibration_Library" `
     --no-overwrite

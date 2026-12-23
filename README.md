@@ -20,6 +20,8 @@ This tool is part of the astrophotography pipeline. For comprehensive documentat
 - **[Workflow Guide](https://github.com/jewzaam/ap-base/blob/main/docs/workflow.md)** - Detailed workflow with diagrams
 - **[ap-move-master-to-library Reference](https://github.com/jewzaam/ap-base/blob/main/docs/tools/ap-move-master-to-library.md)** - Tool reference documentation
 
+In this repository: [GUIDANCE.md](GUIDANCE.md) (usage guide) and [TEST_PLAN.md](TEST_PLAN.md) (test plan).
+
 ## Installation
 
 ### Development
@@ -47,6 +49,8 @@ Options:
 - `--dryrun`: Perform dry run without copying files
 - `--no-overwrite`: Fail if destination files already exist (default: overwrite)
 - `-q`, `--quiet`: Suppress progress output
+
+Exit status: `0` when the run finished, `1` on a fatal error or when any file failed to copy. Files skipped for missing or unsafe metadata are logged as warnings and counted in the summary; they do not change the exit status.
 
 **Windows Note**: Avoid trailing backslashes in quoted paths (use `"D:\path"` not `"D:\path\"`) as the backslash escapes the closing quote.
 

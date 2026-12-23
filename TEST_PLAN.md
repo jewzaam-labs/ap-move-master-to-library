@@ -26,7 +26,7 @@ Key testing principles:
 
 **Purpose:** Verify command-line argument parsing and main() entry point integration.
 
-**Standard:** Follows [CLI Testing Standards](../../standards/standards/cli-testing.md)
+**Standard:** Follows [CLI Testing Standards](https://github.com/jewzaam/ap-base/blob/main/standards/standards/cli-testing.md)
 
 **Coverage:**
 - Argument name mapping (prevents args.attribute_name typos)
