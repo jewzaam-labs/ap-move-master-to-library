@@ -168,7 +168,7 @@ def build_destination_path(
     file_extension = os.path.splitext(source_file)[1]
 
     # Validate required metadata
-    required_props = config.REQUIRED_PROPERTIES.get(frame_type, [])
+    required_props = config.REQUIRED_PROPERTIES[frame_type]
     for prop in required_props:
         if prop not in datum or datum[prop] is None:
             raise ValueError(f"Missing required '{prop}' metadata for {source_file}")
@@ -204,36 +204,125 @@ def _check_for_collisions(copy_list: list) -> list:
     return existing_files
 
 
-def _print_summary(stats: dict, dryrun: bool):
+def _find_duplicate_destinations(copy_list: list) -> list:
     """
-    Prints summary statistics.
+    Finds destinations that more than one source maps to.
+
+    Args:
+        copy_list: List of (source_file, dest_file) tuples
+
+    Returns:
+        List of destination files that would be overwritten within the run
+    """
+    seen = set()
+    duplicates = []
+    for _, dest_file in copy_list:
+        key = os.path.normcase(dest_file)
+        if key in seen and dest_file not in duplicates:
+            duplicates.append(dest_file)
+        seen.add(key)
+    return duplicates
+
+
+def _print_summary(stats: dict, dryrun: bool, quiet: bool = False):
+    """
+    Prints summary statistics to stdout.
 
     Args:
         stats: Statistics dictionary
         dryrun: Whether this was a dry run
+        quiet: Suppress the summary (the dry run notice is never suppressed)
     """
-    logger.info("=" * 60)
-    logger.info("SUMMARY")
-    logger.info("=" * 60)
-    for frame_type in MASTER_CALIBRATION_TYPES:
-        logger.info(
-            f"{frame_type}: scanned={stats[frame_type]['scanned']}, "
-            f"copied={stats[frame_type]['copied']}, "
-            f"skipped={stats[frame_type]['skipped']}"
+    if not quiet:
+        for frame_type in MASTER_CALIBRATION_TYPES:
+            print(
+                f"{frame_type}: scanned={stats[frame_type]['scanned']}, "
+                f"copied={stats[frame_type]['copied']}, "
+                f"skipped={stats[frame_type]['skipped']}"
+            )
+
+        total_scanned = sum(s["scanned"] for s in stats.values())
+        total_copied = sum(s["copied"] for s in stats.values())
+        total_skipped = sum(s["skipped"] for s in stats.values())
+
+        print(
+            f"TOTAL: scanned={total_scanned}, copied={total_copied}, "
+            f"skipped={total_skipped}"
         )
 
-    total_scanned = sum(s["scanned"] for s in stats.values())
-    total_copied = sum(s["copied"] for s in stats.values())
-    total_skipped = sum(s["skipped"] for s in stats.values())
-
-    logger.info(
-        f"TOTAL: scanned={total_scanned}, copied={total_copied}, "
-        f"skipped={total_skipped}"
-    )
-    logger.info("=" * 60)
-
     if dryrun:
-        logger.info("(DRY RUN - no files were actually copied)")
+        print("(DRY RUN - no files were actually copied)")
+
+
+def _plan_copies(
+    source_dir: str, dest_dir: str, frame_type: str, stats: dict, debug: bool
+) -> list:
+    """
+    Scans for frames of one type and builds their (source, destination) pairs.
+
+    Files with missing or unsafe metadata are skipped and counted.
+    """
+    logger.debug(f"Scanning for {frame_type} frames...")
+
+    metadata = get_filtered_metadata(
+        dirs=[source_dir],
+        patterns=DEFAULT_CALIBRATION_PATTERNS,
+        recursive=True,
+        required_properties=[],
+        filters={NORMALIZED_HEADER_TYPE: frame_type},
+        debug=debug,
+        profileFromPath=False,
+    )
+
+    stats[frame_type]["scanned"] = len(metadata)
+
+    logger.debug(f"Found {len(metadata)} {frame_type} frames")
+
+    copy_list = []
+    for source_file, datum in metadata.items():
+        try:
+            dest_file = build_destination_path(
+                source_file=source_file,
+                dest_dir=dest_dir,
+                datum=datum,
+                debug=debug,
+            )
+            copy_list.append((source_file, dest_file))
+        except (ValueError, KeyError) as e:  # fmt: skip
+            logger.warning(f"Skipping {source_file}: {e}")
+            stats[frame_type]["skipped"] += 1
+    return copy_list
+
+
+def _check_plan(copy_list: list, no_overwrite: bool):
+    """
+    Checks the whole copy plan before any file is copied.
+
+    Sources that share a destination are always reported. With no_overwrite,
+    both those and already existing destination files abort the run.
+
+    Raises:
+        FileExistsError: If no_overwrite is True and a destination is taken
+    """
+    duplicates = _find_duplicate_destinations(copy_list)
+    if duplicates:
+        logger.warning(
+            "Multiple sources map to the same destination, only the last "
+            "copy is kept:\n" + "\n".join(f"    {f}" for f in duplicates)
+        )
+
+    existing_files = _check_for_collisions(copy_list) if no_overwrite else []
+    if existing_files:
+        logger.error(
+            "The following destination files already exist:\n"
+            + "\n".join(f"    {f}" for f in existing_files)
+        )
+    if no_overwrite and (existing_files or duplicates):
+        raise FileExistsError(
+            f"Found {len(existing_files)} existing files and "
+            f"{len(duplicates)} duplicate destinations. "
+            "Use without --no-overwrite to overwrite them."
+        )
 
 
 def copy_calibration_frames(
@@ -244,7 +333,7 @@ def copy_calibration_frames(
     dryrun: bool = False,
     no_overwrite: bool = False,
     quiet: bool = False,
-):
+) -> int:
     """
     Copies and organizes master calibration frames from source to destination.
 
@@ -255,6 +344,9 @@ def copy_calibration_frames(
         dryrun: Perform dry run without copying files
         no_overwrite: If True, fail if any destination files already exist
         quiet: Suppress progress output
+
+    Returns:
+        Number of files that failed to copy
 
     Raises:
         FileExistsError: If no_overwrite is True and destination files exist
@@ -276,80 +368,45 @@ def copy_calibration_frames(
         config.TYPE_MASTER_DARK: {"scanned": 0, "copied": 0, "skipped": 0},
         config.TYPE_MASTER_FLAT: {"scanned": 0, "copied": 0, "skipped": 0},
     }
+    failed = 0
 
-    # Process each calibration type
-    for frame_type in MASTER_CALIBRATION_TYPES:
-        logger.debug(f"Scanning for {frame_type} frames...")
-
-        # Get all calibration frames of this type
-        metadata = get_filtered_metadata(
-            dirs=[source_dir],
-            patterns=DEFAULT_CALIBRATION_PATTERNS,
-            recursive=True,
-            required_properties=[],
-            filters={NORMALIZED_HEADER_TYPE: frame_type},
-            debug=debug,
-            profileFromPath=False,
-        )
-
-        stats[frame_type]["scanned"] = len(metadata)
-
-        logger.debug(f"Found {len(metadata)} {frame_type} frames")
-
-        # Build copy list with destination paths
-        copy_list = []
-        for source_file, datum in metadata.items():
-            try:
-                dest_file = build_destination_path(
-                    source_file=source_file,
-                    dest_dir=dest_dir,
-                    datum=datum,
-                    debug=debug,
-                )
-                copy_list.append((source_file, dest_file))
-            except (ValueError, KeyError) as e:
-                logger.warning(f"Skipping {source_file}: {e}")
-                stats[frame_type]["skipped"] += 1
-                continue
-
-        # If no_overwrite is set, check for collisions up front
-        if no_overwrite:
-            existing_files = _check_for_collisions(copy_list)
-
-            if existing_files:
-                logger.error("The following destination files already exist:")
-                for f in existing_files:
-                    logger.error(f"  {f}")
-                raise FileExistsError(
-                    f"Found {len(existing_files)} existing files. "
-                    "Use without --no-overwrite to overwrite them."
-                )
+    # The summary is the only aggregate view of a run: print it on aborts too
+    try:
+        # Plan every type first so the checks cover the whole run
+        plans = {
+            frame_type: _plan_copies(source_dir, dest_dir, frame_type, stats, debug)
+            for frame_type in MASTER_CALIBRATION_TYPES
+        }
+        _check_plan([pair for plan in plans.values() for pair in plan], no_overwrite)
 
         # Copy files
-        for source_file, dest_file in progress_iter(
-            copy_list, desc=f"Copying {frame_type}", enabled=not quiet
-        ):
-            logger.debug(f"Copy {source_file} -> {dest_file}")
+        for frame_type, copy_list in plans.items():
+            for source_file, dest_file in progress_iter(
+                copy_list, desc=f"Copying {frame_type}", enabled=not quiet
+            ):
+                logger.debug(f"Copy {source_file} -> {dest_file}")
 
-            try:
-                copy_file(
-                    from_file=source_file,
-                    to_file=dest_file,
-                    debug=debug,
-                    dryrun=dryrun,
-                )
-                stats[frame_type]["copied"] += 1
-            except Exception as e:
-                logger.error(f"Failed to copy {source_file}: {e}")
-                stats[frame_type]["skipped"] += 1
+                try:
+                    copy_file(
+                        from_file=source_file,
+                        to_file=dest_file,
+                        debug=debug,
+                        dryrun=dryrun,
+                    )
+                    stats[frame_type]["copied"] += 1
+                except Exception as e:
+                    logger.error(f"Failed to copy {source_file}: {e}")
+                    stats[frame_type]["skipped"] += 1
+                    failed += 1
+    finally:
+        _print_summary(stats, dryrun, quiet)
 
-    # Print summary
-    _print_summary(stats, dryrun)
+    return failed
 
 
-def main():
+def main() -> int:
     """
-    Main entry point for the ap-move-calibration CLI tool.
+    Main entry point for the ap-move-master-to-library CLI tool.
     """
     parser = argparse.ArgumentParser(
         description=(
@@ -397,7 +454,7 @@ def main():
     )
 
     try:
-        copy_calibration_frames(
+        failed = copy_calibration_frames(
             source_dir=args.source_dir,
             dest_dir=args.dest_dir,
             debug=args.debug,
@@ -411,6 +468,11 @@ def main():
             logger.exception("Full traceback:")
         sys.exit(EXIT_ERROR)
 
+    if isinstance(failed, int) and failed > 0:
+        logger.error(f"{failed} file(s) failed to copy")
+        return EXIT_ERROR
+    return EXIT_SUCCESS
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
