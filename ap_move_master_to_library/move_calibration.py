@@ -142,7 +142,7 @@ def _check_path_component(name: str, value, source_file: str) -> None:
         ValueError: If value has a path separator, a drive, or is '.' or '..'
     """
     text = str(value)
-    seps = {"/", "\\", os.sep, os.altsep} - {None}
+    seps = ("/", "\\")  # both, on every platform: covers os.sep and os.altsep
     if (
         any(sep in text for sep in seps)
         or text in (".", "..")
